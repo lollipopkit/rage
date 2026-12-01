@@ -85,22 +85,31 @@ impl From<io::Error> for RageError {
 
 impl From<DecryptError> for RageError {
     fn from(e: DecryptError) -> Self {
+        // Said here rather than by age, whose wording shifts by `required`
+        // less the work factor this machine was measured at: a file under
+        // that overflows it.
+        if let DecryptError::ExcessiveWork { required, .. } = e {
+            return Self {
+                kind: RageErrorKind::ExcessiveWork,
+                message: format!(
+                    "the file asks for an scrypt work factor of {required}, more than allowed"
+                ),
+                required_work_factor: Some(required),
+            };
+        }
         let message = e.to_string();
         match e {
             DecryptError::DecryptionFailed | DecryptError::KeyDecryptionFailed => {
                 Self::new(RageErrorKind::WrongPassphrase, message)
             }
             DecryptError::NoMatchingKeys => Self::new(RageErrorKind::NoMatchingKeys, message),
-            DecryptError::ExcessiveWork { required, .. } => Self {
-                kind: RageErrorKind::ExcessiveWork,
-                message,
-                required_work_factor: Some(required),
-            },
             DecryptError::InvalidHeader | DecryptError::UnknownFormat => {
                 Self::new(RageErrorKind::InvalidFormat, message)
             }
             DecryptError::InvalidMac => Self::new(RageErrorKind::Corrupt, message),
             DecryptError::Io(e) => e.into(),
+            // A failure added since: a file this version cannot read.
+            _ => Self::new(RageErrorKind::InvalidFormat, message),
         }
     }
 }

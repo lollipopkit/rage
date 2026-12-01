@@ -11,7 +11,9 @@ name = "rage_ffi"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
-age = { version = "0.11", features = ["armor"] }
+# 0.12 for i18n-embed-fl 0.10, whose `fl!` emits its arguments in source order:
+# 0.9's HashMap order changed the code from one build to the next.
+age = { version = "0.12", features = ["armor"] }
 # age embeds its translations with rust-embed, which otherwise records each
 # file's mtime (the registry's unpack time): a reproducible build needs it fixed.
 rust-embed = { version = "8.13", default-features = false, features = ["deterministic-timestamps"] }
