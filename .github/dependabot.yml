@@ -1,0 +1,40 @@
+version: 2
+
+updates:
+  # The FFI crate. Cargo.lock lives in /rust, next to its Cargo.toml.
+  - package-ecosystem: cargo
+    directory: "/rust"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      rust:
+        patterns:
+          - "*"
+
+  - package-ecosystem: pub
+    directory: "/"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      dart:
+        patterns:
+          - "*"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  # tool/fixtures (gomod) is not listed: it is run by hand to write the test
+  # fixtures, and bumping filippo.io/age there changes nothing until someone
+  # regenerates them.
