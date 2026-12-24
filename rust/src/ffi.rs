@@ -8,6 +8,8 @@
 use std::panic::{self, AssertUnwindSafe};
 use std::{ptr, slice};
 
+use zeroize::Zeroize;
+
 use crate::api::{self, RageError, RageErrorKind};
 
 /// Bytes Rust allocated: release with [`rage_result_free`].
@@ -33,7 +35,10 @@ impl RageBytes {
     /// `self` came from [`Self::from_vec`] and is released once.
     unsafe fn free(self) {
         if !self.ptr.is_null() {
-            drop(unsafe { Box::from_raw(ptr::slice_from_raw_parts_mut(self.ptr, self.len)) });
+            let mut boxed =
+                unsafe { Box::from_raw(ptr::slice_from_raw_parts_mut(self.ptr, self.len)) };
+            boxed.zeroize();
+            drop(boxed);
         }
     }
 }
@@ -108,12 +113,15 @@ unsafe fn text(ptr: *const u8, len: usize) -> Result<String, RageError> {
 /// # Safety
 /// As [`bytes`].
 unsafe fn lines(ptr: *const u8, len: usize) -> Result<Vec<String>, RageError> {
-    Ok(unsafe { text(ptr, len) }?
+    let mut raw = unsafe { text(ptr, len) }?;
+    let out = raw
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .map(String::from)
-        .collect())
+        .collect();
+    raw.zeroize();
+    Ok(out)
 }
 
 fn work_factor(value: i32) -> Result<Option<u8>, RageError> {
@@ -181,13 +189,35 @@ pub unsafe extern "C" fn rage_decrypt_passphrase(
     })
 }
 
-/// Answers `identity\nrecipient`.
+/// Answers `identity\nrecipient` for a new hybrid post-quantum key pair.
+#[unsafe(no_mangle)]
+pub extern "C" fn rage_generate_pq() -> RageResult {
+    answer(|| {
+        let mut pair = api::generate_pq();
+        let out = format!("{}\n{}", pair.identity, pair.recipient).into_bytes();
+        pair.identity.zeroize();
+        Ok(out)
+    })
+}
+
+/// Answers `identity\nrecipient` for a new classic X25519 key pair.
 #[unsafe(no_mangle)]
 pub extern "C" fn rage_generate_x25519() -> RageResult {
     answer(|| {
-        let pair = api::generate_x25519();
-        Ok(format!("{}\n{}", pair.identity, pair.recipient).into_bytes())
+        let mut pair = api::generate_x25519();
+        let out = format!("{}\n{}", pair.identity, pair.recipient).into_bytes();
+        pair.identity.zeroize();
+        Ok(out)
     })
+}
+
+/// Answers the recipient (`age1pq1…` or `age1…`) of an identity.
+///
+/// # Safety
+/// The `(ptr, len)` pair is valid for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rage_recipient_of(identity: *const u8, identity_len: usize) -> RageResult {
+    answer(|| unsafe { api::recipient_of(text(identity, identity_len)?).map(String::into_bytes) })
 }
 
 /// # Safety
@@ -197,7 +227,7 @@ pub unsafe extern "C" fn rage_x25519_recipient_of(identity: *const u8, identity_
     answer(|| unsafe { api::x25519_recipient_of(text(identity, identity_len)?).map(String::into_bytes) })
 }
 
-/// `recipients`: one `age1…` per line.
+/// `recipients`: one `age1pq1…` or `age1…` per line.
 ///
 /// # Safety
 /// Every `(ptr, len)` pair is valid for the call.
@@ -218,7 +248,7 @@ pub unsafe extern "C" fn rage_encrypt_recipients(
     })
 }
 
-/// `identities`: one `AGE-SECRET-KEY-1…` per line.
+/// `identities`: one `AGE-SECRET-KEY-PQ-1…` or `AGE-SECRET-KEY-1…` per line.
 ///
 /// # Safety
 /// Every `(ptr, len)` pair is valid for the call.

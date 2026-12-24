@@ -33,11 +33,14 @@ external RageResult encryptPassphrase(Pointer<Uint8> plaintext, int plaintextLen
 external RageResult decryptPassphrase(Pointer<Uint8> ciphertext, int ciphertextLen,
     Pointer<Uint8> passphrase, int passphraseLen, int maxWorkFactor);
 
+@Native<RageResult Function()>(symbol: 'rage_generate_pq')
+external RageResult generatePq();
+
 @Native<RageResult Function()>(symbol: 'rage_generate_x25519')
 external RageResult generateX25519();
 
-@Native<RageResult Function(Pointer<Uint8>, Size)>(symbol: 'rage_x25519_recipient_of')
-external RageResult x25519RecipientOf(Pointer<Uint8> identity, int identityLen);
+@Native<RageResult Function(Pointer<Uint8>, Size)>(symbol: 'rage_recipient_of')
+external RageResult recipientOf(Pointer<Uint8> identity, int identityLen);
 
 @Native<RageResult Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Bool)>(
     symbol: 'rage_encrypt_recipients')

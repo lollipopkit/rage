@@ -34,10 +34,31 @@ fn errors_cross_as_codes() {
 
 #[test]
 fn keys_cross_one_per_line() {
-    let pair = String::from_utf8(take(rage_generate_x25519()).unwrap()).unwrap();
-    let (identity, recipient) = pair.split_once('\n').unwrap();
-    let rs = format!("{recipient}\n");
-    let ct = take(unsafe { rage_encrypt_recipients(b"k".as_ptr(), 1, rs.as_ptr(), rs.len(), false) }).unwrap();
-    let pt = take(unsafe { rage_decrypt_identities(ct.as_ptr(), ct.len(), identity.as_ptr(), identity.len()) }).unwrap();
-    assert_eq!(pt, b"k");
+    let pq_pair = String::from_utf8(take(rage_generate_pq()).unwrap()).unwrap();
+    let x_pair = String::from_utf8(take(rage_generate_x25519()).unwrap()).unwrap();
+    let (pq_id, _) = pq_pair.split_once('\n').unwrap();
+    let (x_id, x_rcp) = x_pair.split_once('\n').unwrap();
+
+    // Legacy C ABI symbol continues to accept X25519 identities and reject PQ identities.
+    let legacy_rcp = String::from_utf8(
+        take(unsafe { rage_x25519_recipient_of(x_id.as_ptr(), x_id.len()) }).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(legacy_rcp, x_rcp);
+    let (kind, _, _) =
+        take(unsafe { rage_x25519_recipient_of(pq_id.as_ptr(), pq_id.len()) }).unwrap_err();
+    assert_eq!(kind, 6);
+
+    for pair in [&pq_pair, &x_pair] {
+        let (identity, recipient) = pair.split_once('\n').unwrap();
+        let derived = String::from_utf8(
+            take(unsafe { rage_recipient_of(identity.as_ptr(), identity.len()) }).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(derived, recipient);
+        let rs = format!("{recipient}\n");
+        let ct = take(unsafe { rage_encrypt_recipients(b"k".as_ptr(), 1, rs.as_ptr(), rs.len(), false) }).unwrap();
+        let pt = take(unsafe { rage_decrypt_identities(ct.as_ptr(), ct.len(), identity.as_ptr(), identity.len()) }).unwrap();
+        assert_eq!(pt, b"k");
+    }
 }

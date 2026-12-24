@@ -16,7 +16,7 @@ Future<void> main() async {
   );
   print(utf8.decode(plaintext));
 
-  final key = await Rage.generateX25519();
+  final key = await Rage.generatePq();
   final sealed = await Rage.encryptToRecipients(utf8.encode('hi'), [key.recipient]);
   print(utf8.decode(await Rage.decryptWithIdentities(sealed, [key.identity])));
 }

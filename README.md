@@ -4,7 +4,7 @@
 
 Not affiliated with the rage project. This package is Dart bindings to its `age` crate.
 
-- Passphrases (scrypt) and X25519 keys, binary or ASCII armor.
+- Passphrases (scrypt), hybrid post-quantum (`mlkem768x25519`) and classic X25519 keys, binary or ASCII armor.
 - Interoperable: files written here open with `age`, `rage` and other age implementations, and the other way round. The tests read files written by the Go reference implementation.
 - Every call is asynchronous and runs in a short-lived isolate.
 - One small runtime dependency (`package:ffi`) and plain `dart:ffi`: no code-generation runtime to version-match with other packages.
@@ -19,7 +19,7 @@ import 'package:rage/rage.dart';
 final ciphertext = await Rage.encryptWithPassphrase(bytes, passphrase);
 final plaintext = await Rage.decryptWithPassphrase(ciphertext, passphrase);
 
-final key = await Rage.generateX25519();
+final key = await Rage.generatePq();
 final sealed = await Rage.encryptToRecipients(bytes, [key.recipient]);
 final opened = await Rage.decryptWithIdentities(sealed, [key.identity]);
 

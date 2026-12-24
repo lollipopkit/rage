@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 
 use age::armor::{ArmoredReader, ArmoredWriter, Format};
 use age::secrecy::{ExposeSecret, SecretString};
-use age::{DecryptError, EncryptError, Identity, Recipient, scrypt, x25519};
+use age::{DecryptError, EncryptError, Identity, Recipient, pq, scrypt, x25519};
+use zeroize::Zeroize;
 
 /// The highest scrypt work factor (`log2(N)`) accepted when encrypting.
 ///
@@ -123,16 +124,32 @@ impl From<EncryptError> for RageError {
     }
 }
 
-/// An X25519 key pair in age's text form.
+/// A key pair in age's text form (hybrid post-quantum or classic X25519).
 #[derive(Debug, Clone)]
-pub struct X25519KeyPair {
-    /// The secret key, `AGE-SECRET-KEY-1…`. Keep it like a password.
+pub struct KeyPair {
+    /// The secret key (`AGE-SECRET-KEY-PQ-1…` or `AGE-SECRET-KEY-1…`). Keep it like a password.
     pub identity: String,
-    /// The public key, `age1…`, what others encrypt to.
+    /// The public key (`age1pq1…` or `age1…`), what others encrypt to.
     pub recipient: String,
 }
 
-/// Generates a new X25519 key pair.
+/// Backward-compatible alias for [`KeyPair`].
+pub type X25519KeyPair = KeyPair;
+
+/// Generates a new hybrid post-quantum key pair (`mlkem768x25519`).
+pub fn generate_pq() -> KeyPair {
+    let identity = pq::Identity::generate();
+    KeyPair {
+        recipient: identity.to_public().to_string(),
+        identity: identity.to_string().expose_secret().to_owned(),
+    }
+}
+
+/// Generates a new classic X25519 key pair.
+///
+/// Kept for compatibility with existing X25519 workflows; prefer [`generate_pq`]
+/// for new keys.
+#[allow(deprecated)]
 pub fn generate_x25519() -> X25519KeyPair {
     let identity = x25519::Identity::generate();
     X25519KeyPair {
@@ -141,9 +158,23 @@ pub fn generate_x25519() -> X25519KeyPair {
     }
 }
 
-/// The public key (`age1…`) of a secret key (`AGE-SECRET-KEY-1…`).
-pub fn x25519_recipient_of(identity: String) -> Result<String, RageError> {
-    Ok(parse_identity(&identity)?.to_public().to_string())
+/// The public key (`age1pq1…` or `age1…`) of a secret key
+/// (`AGE-SECRET-KEY-PQ-1…` or `AGE-SECRET-KEY-1…`).
+pub fn recipient_of(mut identity: String) -> Result<String, RageError> {
+    let result = parse_identity(&identity).map(|p| p.to_public_string());
+    identity.zeroize();
+    result
+}
+
+/// The classic public key (`age1…`) of an X25519 secret key (`AGE-SECRET-KEY-1…`).
+pub fn x25519_recipient_of(mut identity: String) -> Result<String, RageError> {
+    let result = identity
+        .trim()
+        .parse::<x25519::Identity>()
+        .map(|parsed| parsed.to_public().to_string())
+        .map_err(|e| RageError::new(RageErrorKind::InvalidKey, e.to_string()));
+    identity.zeroize();
+    result
 }
 
 /// Encrypts `plaintext` with a passphrase (age's scrypt recipient).
@@ -178,7 +209,7 @@ pub fn decrypt_with_passphrase(
     Ok(out)
 }
 
-/// Encrypts `plaintext` to one or more `age1…` recipients.
+/// Encrypts `plaintext` to one or more recipients (`age1pq1…` or `age1…`).
 pub fn encrypt_to_recipients(
     plaintext: Vec<u8>,
     recipients: Vec<String>,
@@ -189,23 +220,28 @@ pub fn encrypt_to_recipients(
     encrypt_stream(
         &mut plaintext.as_slice(),
         &mut out,
-        recipients.iter().map(|r| r as &dyn Recipient),
+        recipients.iter().map(ParsedRecipient::as_recipient),
         armor,
     )?;
     Ok(out)
 }
 
-/// Decrypts a file encrypted to recipients with any of `identities`.
+/// Decrypts a file encrypted to recipients with any of `identities`
+/// (`AGE-SECRET-KEY-PQ-1…` or `AGE-SECRET-KEY-1…`).
 pub fn decrypt_with_identities(
     ciphertext: Vec<u8>,
-    identities: Vec<String>,
+    mut identities: Vec<String>,
 ) -> Result<Vec<u8>, RageError> {
-    let identities = parse_identities(&identities)?;
+    let parsed = parse_identities(&identities);
+    for id in &mut identities {
+        id.zeroize();
+    }
+    let identities = parsed?;
     let mut out = Vec::with_capacity(ciphertext.len());
     decrypt_stream(
         ciphertext.as_slice(),
         &mut out,
-        identities.iter().map(|i| i as &dyn Identity),
+        identities.iter().map(ParsedIdentity::as_identity),
     )?;
     Ok(out)
 }
@@ -248,7 +284,7 @@ pub fn encrypt_file_to_recipients(
 ) -> Result<(), RageError> {
     let recipients = parse_recipients(&recipients)?;
     with_files(&input, &output, false, |r, w| {
-        encrypt_stream(r, w, recipients.iter().map(|r| r as &dyn Recipient), armor)
+        encrypt_stream(r, w, recipients.iter().map(ParsedRecipient::as_recipient), armor)
     })
 }
 
@@ -256,11 +292,15 @@ pub fn encrypt_file_to_recipients(
 pub fn decrypt_file_with_identities(
     input: String,
     output: String,
-    identities: Vec<String>,
+    mut identities: Vec<String>,
 ) -> Result<(), RageError> {
-    let identities = parse_identities(&identities)?;
+    let parsed = parse_identities(&identities);
+    for id in &mut identities {
+        id.zeroize();
+    }
+    let identities = parsed?;
     with_files(&input, &output, true, |r, w| {
-        decrypt_stream(r, w, identities.iter().map(|i| i as &dyn Identity))
+        decrypt_stream(r, w, identities.iter().map(ParsedIdentity::as_identity))
     })
 }
 
@@ -293,31 +333,87 @@ fn passphrase_identity(passphrase: String, max_work_factor: Option<u8>) -> Resul
     Ok(identity)
 }
 
-fn parse_identity(s: &str) -> Result<x25519::Identity, RageError> {
-    s.trim()
-        .parse::<x25519::Identity>()
-        .map_err(|e| RageError::new(RageErrorKind::InvalidKey, e.to_string()))
+enum ParsedIdentity {
+    Pq(pq::Identity),
+    X25519(x25519::Identity),
 }
 
-fn parse_identities(identities: &[String]) -> Result<Vec<x25519::Identity>, RageError> {
+impl ParsedIdentity {
+    fn as_identity(&self) -> &dyn Identity {
+        match self {
+            Self::Pq(i) => i,
+            Self::X25519(i) => i,
+        }
+    }
+
+    fn to_public_string(&self) -> String {
+        match self {
+            Self::Pq(i) => i.to_public().to_string(),
+            Self::X25519(i) => i.to_public().to_string(),
+        }
+    }
+}
+
+enum ParsedRecipient {
+    Pq(pq::Recipient),
+    // Classic X25519 recipients remain supported for backward compatibility.
+    #[allow(deprecated)]
+    X25519(x25519::Recipient),
+}
+
+impl ParsedRecipient {
+    fn as_recipient(&self) -> &dyn Recipient {
+        match self {
+            Self::Pq(r) => r,
+            Self::X25519(r) => r,
+        }
+    }
+}
+
+fn parse_identity(s: &str) -> Result<ParsedIdentity, RageError> {
+    let trimmed = s.trim();
+    if trimmed.starts_with("AGE-SECRET-KEY-PQ-") {
+        trimmed
+            .parse::<pq::Identity>()
+            .map(ParsedIdentity::Pq)
+            .map_err(|e| RageError::new(RageErrorKind::InvalidKey, e.to_string()))
+    } else {
+        trimmed
+            .parse::<x25519::Identity>()
+            .map(ParsedIdentity::X25519)
+            .map_err(|e| RageError::new(RageErrorKind::InvalidKey, e.to_string()))
+    }
+}
+
+fn parse_identities(identities: &[String]) -> Result<Vec<ParsedIdentity>, RageError> {
     if identities.is_empty() {
         return Err(RageError::new(RageErrorKind::InvalidArgument, "no identities"));
     }
     identities.iter().map(|s| parse_identity(s)).collect()
 }
 
-fn parse_recipients(recipients: &[String]) -> Result<Vec<x25519::Recipient>, RageError> {
+fn parse_recipient(s: &str) -> Result<ParsedRecipient, RageError> {
+    let trimmed = s.trim();
+    // Bech32 data excludes '1', so `age1pq1…` and classic `age1…` prefixes are disjoint.
+    if trimmed.starts_with("age1pq1") {
+        trimmed
+            .parse::<pq::Recipient>()
+            .map(ParsedRecipient::Pq)
+            .map_err(|e| RageError::new(RageErrorKind::InvalidKey, e.to_string()))
+    } else {
+        #[allow(deprecated)]
+        trimmed
+            .parse::<x25519::Recipient>()
+            .map(ParsedRecipient::X25519)
+            .map_err(|e| RageError::new(RageErrorKind::InvalidKey, e.to_string()))
+    }
+}
+
+fn parse_recipients(recipients: &[String]) -> Result<Vec<ParsedRecipient>, RageError> {
     if recipients.is_empty() {
         return Err(RageError::new(RageErrorKind::InvalidArgument, "no recipients"));
     }
-    recipients
-        .iter()
-        .map(|s| {
-            s.trim()
-                .parse::<x25519::Recipient>()
-                .map_err(|e| RageError::new(RageErrorKind::InvalidKey, e.to_string()))
-        })
-        .collect()
+    recipients.iter().map(|s| parse_recipient(s)).collect()
 }
 
 fn encrypt_stream<'a>(

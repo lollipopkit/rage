@@ -44,6 +44,53 @@ void main() {
     );
   });
 
+  test('PQ keys encrypt and decrypt', () async {
+    final key = await Rage.generatePq();
+    expect(key.identity, startsWith('AGE-SECRET-KEY-PQ-1'));
+    expect(key.recipient, startsWith('age1pq1'));
+    expect(await Rage.recipientOf(key.identity), key.recipient);
+    expect(await Rage.recipientOf('  ${key.identity}\n'), key.recipient);
+    await expectLater(
+      Rage.recipientOf(key.identity.toLowerCase()),
+      throwsA(isA<RageError>().having((e) => e.kind, 'kind', RageErrorKind.invalidKey)),
+    );
+    await expectLater(
+      Rage.encryptToRecipients(utf8.encode('x'), [key.recipient.toUpperCase()]),
+      throwsA(isA<RageError>().having((e) => e.kind, 'kind', RageErrorKind.invalidKey)),
+    );
+    final ct = await Rage.encryptToRecipients(utf8.encode('quantum'), [' ${key.recipient}\n'], armor: true);
+    expect(utf8.decode(await Rage.decryptWithIdentities(ct, [' ${key.identity}\n'])), 'quantum');
+  });
+
+  test('PQ and X25519 identities decrypt together, but recipients cannot mix', () async {
+    final pq = await Rage.generatePq();
+    final classic = await Rage.generateX25519();
+
+    for (final mixed in [
+      [pq.recipient, classic.recipient],
+      [classic.recipient, pq.recipient],
+    ]) {
+      await expectLater(
+        Rage.encryptToRecipients(utf8.encode('mixed'), mixed),
+        throwsA(isA<RageError>().having((e) => e.kind, 'kind', RageErrorKind.invalidArgument)),
+      );
+    }
+
+    final pqCt = await Rage.encryptToRecipients(utf8.encode('pq'), [pq.recipient]);
+    final classicCt = await Rage.encryptToRecipients(utf8.encode('classic'), [classic.recipient]);
+    await expectLater(
+      Rage.decryptWithIdentities(pqCt, [classic.identity]),
+      throwsA(isA<RageError>().having((e) => e.kind, 'kind', RageErrorKind.noMatchingKeys)),
+    );
+    await expectLater(
+      Rage.decryptWithIdentities(classicCt, [pq.identity]),
+      throwsA(isA<RageError>().having((e) => e.kind, 'kind', RageErrorKind.noMatchingKeys)),
+    );
+    final both = [classic.identity, pq.identity];
+    expect(utf8.decode(await Rage.decryptWithIdentities(pqCt, both)), 'pq');
+    expect(utf8.decode(await Rage.decryptWithIdentities(classicCt, both)), 'classic');
+  });
+
   test('X25519 keys encrypt and decrypt', () async {
     final key = await Rage.generateX25519();
     expect(await Rage.recipientOf(key.identity), key.recipient);
@@ -70,6 +117,11 @@ void main() {
     final out = '${dir.path}/out';
     await Rage.encryptFileWithPassphrase(plain.path, enc, pass, workFactor: fast);
     await Rage.decryptFileWithPassphrase(enc, out, pass);
+    expect(File(out).readAsBytesSync(), plain.readAsBytesSync());
+
+    final pq = await Rage.generatePq();
+    await Rage.encryptFileToRecipients(plain.path, enc, [pq.recipient]);
+    await Rage.decryptFileWithIdentities(enc, out, [pq.identity]);
     expect(File(out).readAsBytesSync(), plain.readAsBytesSync());
   });
 
