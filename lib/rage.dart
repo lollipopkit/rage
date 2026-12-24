@@ -62,22 +62,35 @@ abstract final class Rage {
         }));
   }
 
-  /// A new X25519 key pair.
+  /// A new hybrid post-quantum key pair (`mlkem768x25519`).
+  static Future<KeyPair> generatePq() async {
+    final out = utf8.decode(await Isolate.run(() => _run((_) => ffi.generatePq())));
+    final [identity, recipient] = out.split('\n');
+    return KeyPair(identity: identity, recipient: recipient);
+  }
+
+  /// A new classic X25519 key pair.
+  ///
+  /// Kept for compatibility with existing X25519 workflows; prefer
+  /// [generatePq] for new keys.
   static Future<X25519KeyPair> generateX25519() async {
     final out = utf8.decode(await Isolate.run(() => _run((_) => ffi.generateX25519())));
     final [identity, recipient] = out.split('\n');
     return X25519KeyPair(identity: identity, recipient: recipient);
   }
 
-  /// The public key (`age1…`) of [identity] (`AGE-SECRET-KEY-1…`).
+  /// The public key (`age1pq1…` or `age1…`) of [identity]
+  /// (`AGE-SECRET-KEY-PQ-1…` or `AGE-SECRET-KEY-1…`).
   static Future<String> recipientOf(String identity) async => utf8.decode(
         await Isolate.run(() => _run((a) {
               final (i, il) = _text(a, identity);
-              return ffi.x25519RecipientOf(i, il);
+              return ffi.recipientOf(i, il);
             })),
       );
 
-  /// Encrypts [plaintext] to [recipients] (`age1…`).
+  /// Encrypts [plaintext] to [recipients] (`age1pq1…` or `age1…`).
+  ///
+  /// Post-quantum and classic recipients cannot be mixed in the same file.
   static Future<Uint8List> encryptToRecipients(
     List<int> plaintext,
     List<String> recipients, {
@@ -92,7 +105,8 @@ abstract final class Rage {
         }));
   }
 
-  /// Decrypts with any of [identities] (`AGE-SECRET-KEY-1…`).
+  /// Decrypts with any of [identities]
+  /// (`AGE-SECRET-KEY-PQ-1…` or `AGE-SECRET-KEY-1…`).
   static Future<Uint8List> decryptWithIdentities(
     List<int> ciphertext,
     List<String> identities,
@@ -181,35 +195,60 @@ abstract final class Rage {
     return trimmed.join('\n');
   }
 
-  static (Pointer<Uint8>, int) _in(Arena a, Uint8List data) {
+  static (Pointer<Uint8>, int) _in(_ZeroingArena a, Uint8List data) {
     if (data.isEmpty) return (nullptr, 0);
-    final p = a<Uint8>(data.length);
+    final p = a.allocateBytes(data.length);
     p.asTypedList(data.length).setAll(0, data);
     return (p, data.length);
   }
 
-  static (Pointer<Uint8>, int) _text(Arena a, String s) => _in(a, utf8.encode(s));
+  static (Pointer<Uint8>, int) _text(_ZeroingArena a, String s) => _in(a, utf8.encode(s));
 
   /// Calls into Rust with an arena for the inputs, copies the answer out,
-  /// releases Rust's buffers, and throws its error.
-  static Uint8List _run(ffi.RageResult Function(Arena) call) => using((a) {
-        final result = call(a);
+  /// zeroes native input buffers, releases Rust's buffers, and throws its error.
+  static Uint8List _run(ffi.RageResult Function(_ZeroingArena) call) => using((a) {
+        final arena = _ZeroingArena(a);
         try {
-          if (result.errorKind != 0) {
-            final message = result.message.len == 0
-                ? ''
-                : utf8.decode(result.message.ptr.asTypedList(result.message.len), allowMalformed: true);
-            throw RageError(
-              RageErrorKind.values[result.errorKind - 1],
-              message,
-              requiredWorkFactor: result.requiredWorkFactor < 0 ? null : result.requiredWorkFactor,
-            );
+          final result = call(arena);
+          try {
+            if (result.errorKind != 0) {
+              final message = result.message.len == 0
+                  ? ''
+                  : utf8.decode(result.message.ptr.asTypedList(result.message.len), allowMalformed: true);
+              throw RageError(
+                RageErrorKind.values[result.errorKind - 1],
+                message,
+                requiredWorkFactor: result.requiredWorkFactor < 0 ? null : result.requiredWorkFactor,
+              );
+            }
+            return result.data.len == 0
+                ? Uint8List(0)
+                : Uint8List.fromList(result.data.ptr.asTypedList(result.data.len));
+          } finally {
+            ffi.resultFree(result);
           }
-          return result.data.len == 0
-              ? Uint8List(0)
-              : Uint8List.fromList(result.data.ptr.asTypedList(result.data.len));
         } finally {
-          ffi.resultFree(result);
+          arena.zeroize();
         }
       });
+}
+
+final class _ZeroingArena {
+  _ZeroingArena(this._arena);
+
+  final Arena _arena;
+  final List<(Pointer<Uint8>, int)> _buffers = [];
+
+  Pointer<Uint8> allocateBytes(int length) {
+    final p = _arena<Uint8>(length);
+    _buffers.add((p, length));
+    return p;
+  }
+
+  void zeroize() {
+    for (final (p, len) in _buffers) {
+      p.asTypedList(len).fillRange(0, len, 0);
+    }
+    _buffers.clear();
+  }
 }

@@ -84,6 +84,70 @@ fn bad_arguments_are_refused() {
     assert_eq!(e.kind, RageErrorKind::InvalidArgument);
     let e = encrypt_to_recipients(b"x".to_vec(), vec!["age1nope".into()], false).unwrap_err();
     assert_eq!(e.kind, RageErrorKind::InvalidKey);
+    let e = encrypt_to_recipients(b"x".to_vec(), vec!["age1pq1nope".into()], false).unwrap_err();
+    assert_eq!(e.kind, RageErrorKind::InvalidKey);
+    let e = recipient_of("AGE-SECRET-KEY-PQ-1NOPE".into()).unwrap_err();
+    assert_eq!(e.kind, RageErrorKind::InvalidKey);
+}
+
+#[test]
+fn pq_keys_encrypt_and_decrypt() {
+    let a = generate_pq();
+    let b = generate_pq();
+    assert!(a.identity.starts_with("AGE-SECRET-KEY-PQ-1"));
+    assert!(a.recipient.starts_with("age1pq1"));
+    assert_eq!(recipient_of(a.identity.clone()).unwrap(), a.recipient);
+    assert_eq!(recipient_of(format!("  {}\n", a.identity)).unwrap(), a.recipient);
+    assert_eq!(x25519_recipient_of(a.identity.clone()).unwrap_err().kind, RageErrorKind::InvalidKey);
+    assert_eq!(recipient_of(a.identity.to_lowercase()).unwrap_err().kind, RageErrorKind::InvalidKey);
+    assert_eq!(
+        encrypt_to_recipients(b"x".to_vec(), vec![a.recipient.to_uppercase()], false)
+            .unwrap_err()
+            .kind,
+        RageErrorKind::InvalidKey
+    );
+
+    let ct = encrypt_to_recipients(
+        b"quantum".to_vec(),
+        vec![format!(" {}\n", a.recipient), b.recipient.clone()],
+        true,
+    )
+    .unwrap();
+    assert_eq!(decrypt_with_identities(ct.clone(), vec![format!(" {}\n", b.identity)]).unwrap(), b"quantum");
+
+    let other = generate_pq();
+    let e = decrypt_with_identities(ct, vec![other.identity]).unwrap_err();
+    assert_eq!(e.kind, RageErrorKind::NoMatchingKeys);
+}
+
+#[test]
+fn pq_and_x25519_identities_coexist_for_decryption_but_recipients_cannot_mix() {
+    let pq = generate_pq();
+    let classic = generate_x25519();
+
+    for mixed in [
+        vec![pq.recipient.clone(), classic.recipient.clone()],
+        vec![classic.recipient.clone(), pq.recipient.clone()],
+    ] {
+        let e = encrypt_to_recipients(b"mixed".to_vec(), mixed, false).unwrap_err();
+        assert_eq!(e.kind, RageErrorKind::InvalidArgument);
+    }
+
+    let pq_ct = encrypt_to_recipients(b"pq-data".to_vec(), vec![pq.recipient], false).unwrap();
+    let classic_ct = encrypt_to_recipients(b"x25519-data".to_vec(), vec![classic.recipient], false).unwrap();
+
+    assert_eq!(
+        decrypt_with_identities(pq_ct.clone(), vec![classic.identity.clone()]).unwrap_err().kind,
+        RageErrorKind::NoMatchingKeys
+    );
+    assert_eq!(
+        decrypt_with_identities(classic_ct.clone(), vec![pq.identity.clone()]).unwrap_err().kind,
+        RageErrorKind::NoMatchingKeys
+    );
+
+    let all_identities = vec![classic.identity, pq.identity];
+    assert_eq!(decrypt_with_identities(pq_ct, all_identities.clone()).unwrap(), b"pq-data");
+    assert_eq!(decrypt_with_identities(classic_ct, all_identities).unwrap(), b"x25519-data");
 }
 
 #[test]
@@ -91,6 +155,7 @@ fn x25519_keys_encrypt_and_decrypt() {
     let a = generate_x25519();
     let b = generate_x25519();
     assert!(a.identity.starts_with("AGE-SECRET-KEY-1"));
+    assert_eq!(recipient_of(a.identity.clone()).unwrap(), a.recipient);
     assert_eq!(x25519_recipient_of(a.identity.clone()).unwrap(), a.recipient);
 
     let ct = encrypt_to_recipients(b"hi".to_vec(), vec![a.recipient.clone(), b.recipient.clone()], true).unwrap();
@@ -140,9 +205,20 @@ fn files_stream_and_a_failure_leaves_nothing() {
     assert_eq!(names.len(), 3, "{names:?}");
 
     let key = generate_x25519();
-    encrypt_file_to_recipients(s(&plain), s(&enc), vec![key.recipient], true).unwrap();
+    encrypt_file_to_recipients(s(&plain), s(&enc), vec![key.recipient.clone()], true).unwrap();
     decrypt_file_with_identities(s(&enc), s(&out), vec![key.identity]).unwrap();
     assert_eq!(fs::read(&out).unwrap(), data);
+
+    let pq_key = generate_pq();
+    encrypt_file_to_recipients(s(&plain), s(&enc), vec![pq_key.recipient.clone()], false).unwrap();
+    decrypt_file_with_identities(s(&enc), s(&out), vec![pq_key.identity]).unwrap();
+    assert_eq!(fs::read(&out).unwrap(), data);
+
+    // Mixing PQ and classic recipients fails cleanly without leaving a staged file.
+    let e = encrypt_file_to_recipients(s(&plain), s(&enc), vec![key.recipient, pq_key.recipient], false).unwrap_err();
+    assert_eq!(e.kind, RageErrorKind::InvalidArgument);
+    let names: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names.len(), 3, "{names:?}");
 
     let e = decrypt_file_with_passphrase(s(&dir.path().join("missing")), s(&out), PASS.into(), None).unwrap_err();
     assert_eq!(e.kind, RageErrorKind::Io);

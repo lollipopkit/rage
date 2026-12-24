@@ -44,13 +44,16 @@ final class RageError implements Exception {
   String toString() => 'RageError(${kind.name}): $message';
 }
 
-/// An X25519 key pair in age's text form.
-final class X25519KeyPair {
-  const X25519KeyPair({required this.identity, required this.recipient});
+/// A key pair in age's text form (hybrid post-quantum or classic X25519).
+final class KeyPair {
+  const KeyPair({required this.identity, required this.recipient});
 
-  /// The secret key, `AGE-SECRET-KEY-1…`. Keep it like a password.
+  /// The secret key (`AGE-SECRET-KEY-PQ-1…` or `AGE-SECRET-KEY-1…`). Keep it like a password.
   final String identity;
 
-  /// The public key, `age1…`, what others encrypt to.
+  /// The public key (`age1pq1…` or `age1…`), what others encrypt to.
   final String recipient;
 }
+
+/// Backward-compatible alias for [KeyPair].
+typedef X25519KeyPair = KeyPair;
