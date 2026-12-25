@@ -19,8 +19,8 @@ permissions:
 
 jobs:
   prebuilt:
-    uses: lollipopkit/rust_prebuilt/.github/workflows/prebuilt-rust.yml@326b01776d10b8e0a2f1bad61fc1f36d153c5262
+    uses: lollipopkit/rust_prebuilt/.github/workflows/prebuilt-rust.yml@cbc201974302ff7d72c0397193080e176acc92c6
     with:
-      prebuilt-ref: 326b01776d10b8e0a2f1bad61fc1f36d153c5262
+      prebuilt-ref: cbc201974302ff7d72c0397193080e176acc92c6
       crate-name: rage_ffi
       force-rebuild: ${{ inputs.force_rebuild || false }}
