@@ -1,8 +1,7 @@
 # `native_toolchain_rust` wants an exact channel. Every shipped target is
 # listed: a missing one silently builds for the host.
 [toolchain]
-channel = "1.98.1"
-components = ["clippy", "rustfmt"]
+channel = "1.100.1"
 targets = [
   "aarch64-apple-darwin",
   "x86_64-apple-darwin",
