@@ -6,6 +6,7 @@ on:
     paths:
       - 'rust/**'
       - 'hook/**'
+      - 'tool/prebuilt.dart'
       - '.github/workflows/prebuilt.yml'
   workflow_dispatch:
     inputs:
@@ -22,5 +23,6 @@ jobs:
     uses: lollipopkit/rust_prebuilt/.github/workflows/prebuilt-rust.yml@5e9f34355ada877db0c0f91fbe28b6f8268ee08a
     with:
       prebuilt-ref: 5e9f34355ada877db0c0f91fbe28b6f8268ee08a
+      prebuilt-dart-path: tool/prebuilt.dart
       crate-name: rage_ffi
       force-rebuild: ${{ inputs.force_rebuild || false }}

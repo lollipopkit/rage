@@ -3,9 +3,10 @@ import 'dart:io';
 import 'package:hooks/hooks.dart';
 import 'package:native_toolchain_rust/native_toolchain_rust.dart';
 
-import 'prebuilt.dart';
+import '../tool/prebuilt.dart';
 
-export 'prebuilt.dart' show reproducibleCargoEnvironment, resolveCargoHome;
+export '../tool/prebuilt.dart'
+    show reproducibleCargoEnvironment, resolveCargoHome;
 
 const _prebuiltConfig = PrebuiltRustConfig(
   baseUrl: 'https://github.com/lollipopkit/rage/releases/download/prebuilt/',
