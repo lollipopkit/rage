@@ -15,7 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # rustup reads rust/rust-toolchain.toml when cargo runs from rust/.
-      - run: rustup show
+      - run: |
+          rustup toolchain install --profile minimal --no-self-update
+          rustup component add clippy
         working-directory: rust
       - uses: dart-lang/setup-dart@v1
         with:
